@@ -3,6 +3,7 @@ import Foundation
 private struct ViolationKey: Hashable {
   let ruleIndex: Int
   let pid: Int32
+  let startTime: ProcessStartTime
 }
 
 private struct ViolationState {
@@ -50,7 +51,7 @@ final class DecisionEngine {
         }
 
         matchedAny = true
-        let key = ViolationKey(ruleIndex: ruleIndex, pid: process.pid)
+        let key = ViolationKey(ruleIndex: ruleIndex, pid: process.pid, startTime: process.startTime)
         let current = currentMetricValue(metric: rule.metric, process: process)
         let status: TrackStatus = current >= rule.threshold ? .violating : .ok
         let processLabel = processDisplayName(process)

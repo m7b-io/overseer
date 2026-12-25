@@ -219,6 +219,43 @@ final class DecisionEngineTests: XCTestCase {
     XCTAssertTrue(output.matchedAny)
   }
 
+  func testReusedPIDMustExceedCPUThresholdForItsOwnFullDuration() {
+    let engine = DecisionEngine()
+    let config = Config(
+      pollIntervalSeconds: 5,
+      onlyTreeRoots: false,
+      notifyOnKill: true,
+      warningThreshold: 0,
+      rules: [
+        Rule(
+          process: "node",
+          pidFileGlob: nil,
+          metric: .cpuPercent,
+          threshold: 90,
+          forSeconds: 5,
+          action: .kill,
+          signal: .term,
+          cooldownSeconds: nil
+        )
+      ]
+    )
+    let first = ProcessStartTime(seconds: 100, microseconds: 1)
+    let replacement = ProcessStartTime(seconds: 100, microseconds: 2)
+
+    func effects(at now: UInt64, startTime: ProcessStartTime) -> [EffectEvent] {
+      let hot = process(pid: 42, ppid: 1, name: "node", startTime: startTime, cpuPercent: 100)
+      return engine.evaluate(config: config, now: now, processes: [hot], pidFilters: [:]).effects
+    }
+
+    XCTAssertEqual(effects(at: 100, startTime: first), [])
+    XCTAssertEqual(effects(at: 105, startTime: replacement), [])
+    guard case .kill(let pid, _, _, let identity, _, _) = effects(at: 110, startTime: replacement).first else {
+      return XCTFail("expected a kill decision after the replacement's own five seconds")
+    }
+    XCTAssertEqual(pid, 42)
+    XCTAssertEqual(identity.startTime, replacement)
+  }
+
   func testKillEffectsCarryStableProcessIdentityForRevalidation() {
     let engine = DecisionEngine()
     let config = Config(

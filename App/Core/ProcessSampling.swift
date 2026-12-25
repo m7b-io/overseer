@@ -29,12 +29,51 @@ struct ExecutablePathCache {
 
 final class ProcessSampler {
   private struct CPURecord {
-    let totalCPUTimeNS: UInt64
+    let startTime: ProcessStartTime
+    let totalCPUTicks: UInt64
     let timestampNS: UInt64
   }
 
+  private static let timebase: mach_timebase_info_data_t = {
+    var info = mach_timebase_info_data_t()
+    mach_timebase_info(&info)
+    return cpuTimebase(
+      reported: info,
+      isTranslated: readSysctl("sysctl.proc_translated") == 1,
+      nativeTicksPerSecond: readSysctl("hw.tbfrequency")
+    )
+  }()
+
   private var previousCPU: [Int32: CPURecord] = [:]
   private var executablePathCache = ExecutablePathCache()
+
+  // Under Rosetta, mach_timebase_info reports 1/1 while proc_pidinfo still counts native ticks.
+  static func cpuTimebase(
+    reported: mach_timebase_info_data_t,
+    isTranslated: Bool,
+    nativeTicksPerSecond: UInt64?
+  ) -> mach_timebase_info_data_t {
+    guard isTranslated, let nativeTicksPerSecond, nativeTicksPerSecond > 0,
+      let denom = UInt32(exactly: nativeTicksPerSecond)
+    else {
+      return reported
+    }
+    return mach_timebase_info_data_t(numer: 1_000_000_000, denom: denom)
+  }
+
+  private static func readSysctl(_ name: String) -> UInt64? {
+    var value: UInt64 = 0
+    var size = MemoryLayout<UInt64>.size
+    guard sysctlbyname(name, &value, &size, nil, 0) == 0 else {
+      return nil
+    }
+    return value
+  }
+
+  static func cpuPercent(ticks: UInt64, elapsedNS: UInt64, timebase: mach_timebase_info_data_t) -> Double {
+    let cpuNS = Double(ticks) * Double(timebase.numer) / Double(timebase.denom)
+    return cpuNS / Double(elapsedNS) * 100
+  }
 
   func snapshot(includeCommandPath: Bool) throws -> [ProcessInfo] {
     let pids = listPIDs()
@@ -70,13 +109,17 @@ final class ProcessSampler {
         : bsdProcessName
       let processNameSource: ProcessNameSource = includeCommandPath ? .executablePath : .bsdComm
       let commandLine = includeCommandPath ? executablePath ?? "" : bsdProcessName
-      let totalCPU = taskInfo.pti_total_user &+ taskInfo.pti_total_system
+      let totalCPUTicks = taskInfo.pti_total_user &+ taskInfo.pti_total_system
       let cpuPercent: Double
 
-      if let prior = previousCPU[pid], nowUptimeNS > prior.timestampNS, totalCPU >= prior.totalCPUTimeNS {
-        let cpuDelta = Double(totalCPU - prior.totalCPUTimeNS)
-        let wallDelta = Double(nowUptimeNS - prior.timestampNS)
-        cpuPercent = wallDelta > 0 ? (cpuDelta / wallDelta) * 100.0 : 0.0
+      if let prior = previousCPU[pid], prior.startTime == startTime,
+        nowUptimeNS > prior.timestampNS, totalCPUTicks >= prior.totalCPUTicks
+      {
+        cpuPercent = Self.cpuPercent(
+          ticks: totalCPUTicks - prior.totalCPUTicks,
+          elapsedNS: nowUptimeNS - prior.timestampNS,
+          timebase: Self.timebase
+        )
       } else {
         cpuPercent = 0.0
       }
@@ -99,7 +142,7 @@ final class ProcessSampler {
         )
       )
 
-      nextCPU[pid] = CPURecord(totalCPUTimeNS: totalCPU, timestampNS: nowUptimeNS)
+      nextCPU[pid] = CPURecord(startTime: startTime, totalCPUTicks: totalCPUTicks, timestampNS: nowUptimeNS)
     }
 
     previousCPU = nextCPU
