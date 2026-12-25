@@ -37,11 +37,38 @@ final class ProcessSampler {
   private static let timebase: mach_timebase_info_data_t = {
     var info = mach_timebase_info_data_t()
     mach_timebase_info(&info)
-    return info
+    return cpuTimebase(
+      reported: info,
+      isTranslated: readSysctl("sysctl.proc_translated") == 1,
+      nativeTicksPerSecond: readSysctl("hw.tbfrequency")
+    )
   }()
 
   private var previousCPU: [Int32: CPURecord] = [:]
   private var executablePathCache = ExecutablePathCache()
+
+  // Under Rosetta, mach_timebase_info reports 1/1 while proc_pidinfo still counts native ticks.
+  static func cpuTimebase(
+    reported: mach_timebase_info_data_t,
+    isTranslated: Bool,
+    nativeTicksPerSecond: UInt64?
+  ) -> mach_timebase_info_data_t {
+    guard isTranslated, let nativeTicksPerSecond, nativeTicksPerSecond > 0,
+      let denom = UInt32(exactly: nativeTicksPerSecond)
+    else {
+      return reported
+    }
+    return mach_timebase_info_data_t(numer: 1_000_000_000, denom: denom)
+  }
+
+  private static func readSysctl(_ name: String) -> UInt64? {
+    var value: UInt64 = 0
+    var size = MemoryLayout<UInt64>.size
+    guard sysctlbyname(name, &value, &size, nil, 0) == 0 else {
+      return nil
+    }
+    return value
+  }
 
   static func cpuPercent(ticks: UInt64, elapsedNS: UInt64, timebase: mach_timebase_info_data_t) -> Double {
     let cpuNS = Double(ticks) * Double(timebase.numer) / Double(timebase.denom)
