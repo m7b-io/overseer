@@ -29,12 +29,23 @@ struct ExecutablePathCache {
 
 final class ProcessSampler {
   private struct CPURecord {
-    let totalCPUTimeNS: UInt64
+    let totalCPUTicks: UInt64
     let timestampNS: UInt64
   }
 
+  private static let timebase: mach_timebase_info_data_t = {
+    var info = mach_timebase_info_data_t()
+    mach_timebase_info(&info)
+    return info
+  }()
+
   private var previousCPU: [Int32: CPURecord] = [:]
   private var executablePathCache = ExecutablePathCache()
+
+  static func cpuPercent(ticks: UInt64, elapsedNS: UInt64, timebase: mach_timebase_info_data_t) -> Double {
+    let cpuNS = Double(ticks) * Double(timebase.numer) / Double(timebase.denom)
+    return cpuNS / Double(elapsedNS) * 100
+  }
 
   func snapshot(includeCommandPath: Bool) throws -> [ProcessInfo] {
     let pids = listPIDs()
@@ -70,13 +81,17 @@ final class ProcessSampler {
         : bsdProcessName
       let processNameSource: ProcessNameSource = includeCommandPath ? .executablePath : .bsdComm
       let commandLine = includeCommandPath ? executablePath ?? "" : bsdProcessName
-      let totalCPU = taskInfo.pti_total_user &+ taskInfo.pti_total_system
+      let totalCPUTicks = taskInfo.pti_total_user &+ taskInfo.pti_total_system
       let cpuPercent: Double
 
-      if let prior = previousCPU[pid], nowUptimeNS > prior.timestampNS, totalCPU >= prior.totalCPUTimeNS {
-        let cpuDelta = Double(totalCPU - prior.totalCPUTimeNS)
-        let wallDelta = Double(nowUptimeNS - prior.timestampNS)
-        cpuPercent = wallDelta > 0 ? (cpuDelta / wallDelta) * 100.0 : 0.0
+      if let prior = previousCPU[pid],
+        nowUptimeNS > prior.timestampNS, totalCPUTicks >= prior.totalCPUTicks
+      {
+        cpuPercent = Self.cpuPercent(
+          ticks: totalCPUTicks - prior.totalCPUTicks,
+          elapsedNS: nowUptimeNS - prior.timestampNS,
+          timebase: Self.timebase
+        )
       } else {
         cpuPercent = 0.0
       }
@@ -99,7 +114,7 @@ final class ProcessSampler {
         )
       )
 
-      nextCPU[pid] = CPURecord(totalCPUTimeNS: totalCPU, timestampNS: nowUptimeNS)
+      nextCPU[pid] = CPURecord(totalCPUTicks: totalCPUTicks, timestampNS: nowUptimeNS)
     }
 
     previousCPU = nextCPU
