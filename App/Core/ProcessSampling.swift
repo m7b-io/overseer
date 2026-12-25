@@ -29,6 +29,7 @@ struct ExecutablePathCache {
 
 final class ProcessSampler {
   private struct CPURecord {
+    let startTime: ProcessStartTime
     let totalCPUTicks: UInt64
     let timestampNS: UInt64
   }
@@ -84,7 +85,7 @@ final class ProcessSampler {
       let totalCPUTicks = taskInfo.pti_total_user &+ taskInfo.pti_total_system
       let cpuPercent: Double
 
-      if let prior = previousCPU[pid],
+      if let prior = previousCPU[pid], prior.startTime == startTime,
         nowUptimeNS > prior.timestampNS, totalCPUTicks >= prior.totalCPUTicks
       {
         cpuPercent = Self.cpuPercent(
@@ -114,7 +115,7 @@ final class ProcessSampler {
         )
       )
 
-      nextCPU[pid] = CPURecord(totalCPUTicks: totalCPUTicks, timestampNS: nowUptimeNS)
+      nextCPU[pid] = CPURecord(startTime: startTime, totalCPUTicks: totalCPUTicks, timestampNS: nowUptimeNS)
     }
 
     previousCPU = nextCPU
