@@ -37,6 +37,8 @@ Install to a custom path:
 curl -fsSL https://raw.githubusercontent.com/m7b-io/overseer/main/install | OVERSEER_INSTALL_DIR="$HOME/.local/bin" bash
 ```
 
+The installer and `overseer update` always check the download's SHA-256 checksum. If [cosign](https://github.com/sigstore/cosign) is installed, they also verify that this repository's release workflow signed the checksums, and stop without installing anything if that fails. They look for cosign on `PATH` and in the default mise install directory, and print a warning when they skip the signature check.
+
 ## Config
 
 Default config path:

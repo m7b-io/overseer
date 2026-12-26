@@ -67,6 +67,18 @@ safe_member_path() {
   esac
 }
 
+# `overseer update` runs this script with a fixed PATH, so also look where mise installs cosign.
+# A mise shim would let the current directory choose the version, so use the binary itself.
+# Root must not run a file from a home directory, where another account could replace it.
+find_cosign() {
+  command -v cosign && return
+
+  local candidate="${HOME:-}/.local/share/mise/installs/cosign/latest/cosign"
+  if [ "$EUID" -ne 0 ] && [ -f "$candidate" ] && [ -x "$candidate" ] && [ -O "$candidate" ]; then
+    printf "%s\n" "$candidate"
+  fi
+}
+
 install_binary() {
   local src_path="$1"
 
@@ -113,9 +125,11 @@ case "$VERSION" in
   *) ;;
 esac
 
+COSIGN="$(find_cosign)"
+
 case "$REQUIRE_SIGNATURE" in
   auto)
-    if command -v cosign >/dev/null 2>&1; then
+    if [ -n "$COSIGN" ]; then
       REQUIRE_SIGNATURE="1"
     else
       REQUIRE_SIGNATURE="0"
@@ -165,22 +179,24 @@ download "${BASE_URL}/checksums.txt" "$checksum_path"
 
 printf "downloading checksums.txt.sigstore.json\n"
 if download_optional "${BASE_URL}/checksums.txt.sigstore.json" "$checksum_bundle_path"; then
-  if command -v cosign >/dev/null 2>&1; then
-    printf "verifying checksums signature\n"
-    cosign verify-blob \
+  if [ -n "$COSIGN" ]; then
+    printf "verifying checksums signature with %s\n" "$COSIGN"
+    "$COSIGN" verify-blob \
       --bundle "$checksum_bundle_path" \
       --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
       --certificate-identity "https://github.com/${REPO}/.github/workflows/release.yml@refs/tags/${TAG}" \
-      "$checksum_path" >/dev/null 2>&1 || abort "checksums signature verification failed"
+      "$checksum_path" >/dev/null || abort "checksums signature verification failed; nothing was installed"
+    printf "checksums signature verified\n"
   elif [ "$REQUIRE_SIGNATURE" = "1" ]; then
     abort "cosign is required for signature verification (install cosign or set OVERSEER_REQUIRE_SIGNATURE=0)"
   else
-    printf "warning: cosign not found; skipping checksums signature verification\n" >&2
+    printf "warning: signature check skipped because cosign was not found; only the checksum is checked\n" >&2
   fi
 elif [ "$REQUIRE_SIGNATURE" = "1" ]; then
   abort "checksums signature not available for ${TAG}"
 else
-  printf "warning: checksums signature not available for ${TAG}; continuing with unsigned checksum\n" >&2
+  printf "warning: signature check skipped because the signature for %s couldn't be downloaded; only the checksum is checked\n" \
+    "$TAG" >&2
 fi
 
 expected="$(awk -v name="$ARCHIVE" '$2==name || $2=="*"name || $NF==name || $NF=="*"name {print $1; exit}' "$checksum_path")"
