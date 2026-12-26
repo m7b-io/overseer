@@ -50,6 +50,39 @@ final class ProcessSamplingTests: XCTestCase {
     XCTAssertEqual(nativeAppleSilicon, 100, accuracy: 0.0001)
   }
 
+  func testReusedPIDStartsItsOwnCPUHistory() throws {
+    let timebase = ProcessSampler.timebase
+    var startSeconds: UInt64 = 0
+    var cpuMS: UInt64 = 0
+    var uptimeMS: UInt64 = 0
+
+    let sampler = ProcessSampler(
+      listPIDs: { [42] },
+      readBSDInfo: { _ in
+        var info = proc_bsdinfo()
+        info.pbi_start_tvsec = startSeconds
+        return info
+      },
+      readTaskInfo: { _ in
+        var info = proc_taskinfo()
+        info.pti_total_user = cpuMS * 1_000_000 * UInt64(timebase.denom) / UInt64(timebase.numer)
+        return info
+      },
+      uptimeNS: { uptimeMS * 1_000_000 }
+    )
+
+    func cpuPercent(startedAt start: UInt64, usedMS: UInt64, atMS now: UInt64) throws -> Double {
+      (startSeconds, cpuMS, uptimeMS) = (start, usedMS, now)
+      return try XCTUnwrap(sampler.snapshot(includeCommandPath: false).first).cpuPercent
+    }
+
+    XCTAssertEqual(try cpuPercent(startedAt: 100, usedMS: 1_000, atMS: 1_000), 0)
+    XCTAssertEqual(try cpuPercent(startedAt: 100, usedMS: 1_500, atMS: 2_000), 50, accuracy: 0.001)
+
+    XCTAssertEqual(try cpuPercent(startedAt: 200, usedMS: 3_500, atMS: 3_000), 0)
+    XCTAssertEqual(try cpuPercent(startedAt: 200, usedMS: 3_750, atMS: 4_000), 25, accuracy: 0.001)
+  }
+
   func testExecutablePathCacheRetriesAfterFailedLookup() {
     var cache = ExecutablePathCache()
     let startTime = ProcessStartTime(seconds: 10, microseconds: 0)

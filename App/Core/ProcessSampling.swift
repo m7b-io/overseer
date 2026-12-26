@@ -34,7 +34,7 @@ final class ProcessSampler {
     let timestampNS: UInt64
   }
 
-  private static let timebase: mach_timebase_info_data_t = {
+  static let timebase: mach_timebase_info_data_t = {
     var info = mach_timebase_info_data_t()
     mach_timebase_info(&info)
     return cpuTimebase(
@@ -46,6 +46,22 @@ final class ProcessSampler {
 
   private var previousCPU: [Int32: CPURecord] = [:]
   private var executablePathCache = ExecutablePathCache()
+  private let listPIDs: () -> [Int32]
+  private let readBSDInfo: (Int32) -> proc_bsdinfo?
+  private let readTaskInfo: (Int32) -> proc_taskinfo?
+  private let uptimeNS: () -> UInt64
+
+  init(
+    listPIDs: @escaping () -> [Int32] = ProcessSampler.listPIDs,
+    readBSDInfo: @escaping (Int32) -> proc_bsdinfo? = ProcessSampler.readBSDInfo(pid:),
+    readTaskInfo: @escaping (Int32) -> proc_taskinfo? = ProcessSampler.readTaskInfo(pid:),
+    uptimeNS: @escaping () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }
+  ) {
+    self.listPIDs = listPIDs
+    self.readBSDInfo = readBSDInfo
+    self.readTaskInfo = readTaskInfo
+    self.uptimeNS = uptimeNS
+  }
 
   // Under Rosetta, mach_timebase_info reports 1/1 while proc_pidinfo still counts native ticks.
   static func cpuTimebase(
@@ -78,7 +94,7 @@ final class ProcessSampler {
   func snapshot(includeCommandPath: Bool) throws -> [ProcessInfo] {
     let pids = listPIDs()
     let nowEpoch = nowEpochSeconds()
-    let nowUptimeNS = DispatchTime.now().uptimeNanoseconds
+    let nowUptimeNS = uptimeNS()
 
     var processes: [ProcessInfo] = []
     processes.reserveCapacity(pids.count)
@@ -88,10 +104,10 @@ final class ProcessSampler {
     var nextExecutablePathCache = ExecutablePathCache()
 
     for pid in pids where pid > 0 {
-      guard let bsdInfo = readBSDInfo(pid: pid) else {
+      guard let bsdInfo = readBSDInfo(pid) else {
         continue
       }
-      guard let taskInfo = readTaskInfo(pid: pid) else {
+      guard let taskInfo = readTaskInfo(pid) else {
         continue
       }
 
@@ -151,7 +167,7 @@ final class ProcessSampler {
     return processes
   }
 
-  private func listPIDs() -> [Int32] {
+  private static func listPIDs() -> [Int32] {
     let count = proc_listallpids(nil, 0)
     if count <= 0 {
       return []
@@ -167,7 +183,7 @@ final class ProcessSampler {
     return pids.prefix(Int(filled)).map { Int32($0) }
   }
 
-  private func readBSDInfo(pid: Int32) -> proc_bsdinfo? {
+  private static func readBSDInfo(pid: Int32) -> proc_bsdinfo? {
     var info = proc_bsdinfo()
     let filled = withUnsafeMutableBytes(of: &info) { bytes in
       proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, bytes.baseAddress, Int32(bytes.count))
@@ -178,7 +194,7 @@ final class ProcessSampler {
     return info
   }
 
-  private func readTaskInfo(pid: Int32) -> proc_taskinfo? {
+  private static func readTaskInfo(pid: Int32) -> proc_taskinfo? {
     var info = proc_taskinfo()
     let filled = withUnsafeMutableBytes(of: &info) { bytes in
       proc_pidinfo(pid, PROC_PIDTASKINFO, 0, bytes.baseAddress, Int32(bytes.count))
