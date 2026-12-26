@@ -5,23 +5,8 @@ import XCTest
 final class DecisionEngineTests: XCTestCase {
   func testAllProcessNotificationsUseMatchedProcessName() {
     let engine = DecisionEngine()
-    let config = Config(
-      pollIntervalSeconds: 5,
-      onlyTreeRoots: false,
-      notifyOnKill: true,
-      warningThreshold: 90,
-      rules: [
-        Rule(
-          process: nil,
-          pidFileGlob: nil,
-          metric: .cpuPercent,
-          threshold: 100,
-          forSeconds: nil,
-          action: .notify,
-          signal: nil,
-          cooldownSeconds: nil
-        )
-      ]
+    let config = singleRuleConfig(
+      process: nil, metric: .cpuPercent, threshold: 100, action: .notify, warningThreshold: 90
     )
 
     let warming = process(pid: 42, ppid: 1, name: "my-process", cpuPercent: 95)
@@ -41,23 +26,8 @@ final class DecisionEngineTests: XCTestCase {
 
   func testWarningEmitsOnceUntilMetricDropsBelowWarningThreshold() {
     let engine = DecisionEngine()
-    let config = Config(
-      pollIntervalSeconds: 5,
-      onlyTreeRoots: false,
-      notifyOnKill: true,
-      warningThreshold: 90,
-      rules: [
-        Rule(
-          process: "node",
-          pidFileGlob: nil,
-          metric: .cpuPercent,
-          threshold: 100,
-          forSeconds: nil,
-          action: .notify,
-          signal: nil,
-          cooldownSeconds: nil
-        )
-      ]
+    let config = singleRuleConfig(
+      process: "node", metric: .cpuPercent, threshold: 100, action: .notify, warningThreshold: 90
     )
 
     let warningProcess = process(pid: 42, ppid: 1, name: "node", cpuPercent: 95)
@@ -85,24 +55,7 @@ final class DecisionEngineTests: XCTestCase {
 
   func testNotifyDefaultCooldownSuppressesRepeatedEffectsForSixtySeconds() {
     let engine = DecisionEngine()
-    let config = Config(
-      pollIntervalSeconds: 5,
-      onlyTreeRoots: false,
-      notifyOnKill: true,
-      warningThreshold: 0,
-      rules: [
-        Rule(
-          process: "node",
-          pidFileGlob: nil,
-          metric: .cpuPercent,
-          threshold: 100,
-          forSeconds: nil,
-          action: .notify,
-          signal: nil,
-          cooldownSeconds: nil
-        )
-      ]
-    )
+    let config = singleRuleConfig(process: "node", metric: .cpuPercent, threshold: 100, action: .notify)
 
     let hotProcess = process(pid: 42, ppid: 1, name: "node", cpuPercent: 120)
     let first = engine.evaluate(config: config, now: 10, processes: [hotProcess], pidFilters: [:])
@@ -123,23 +76,8 @@ final class DecisionEngineTests: XCTestCase {
 
   func testOnlyTreeRootsSkipsMatchingChildrenWhenParentAlsoMatches() {
     let engine = DecisionEngine()
-    let config = Config(
-      pollIntervalSeconds: 5,
-      onlyTreeRoots: true,
-      notifyOnKill: true,
-      warningThreshold: 0,
-      rules: [
-        Rule(
-          process: "node",
-          pidFileGlob: nil,
-          metric: .memoryMB,
-          threshold: 100,
-          forSeconds: nil,
-          action: .notify,
-          signal: nil,
-          cooldownSeconds: nil
-        )
-      ]
+    let config = singleRuleConfig(
+      process: "node", metric: .memoryMB, threshold: 100, action: .notify, onlyTreeRoots: true
     )
 
     let parent = process(pid: 10, ppid: 1, name: "node", rssKB: 200 * 1024)
@@ -169,24 +107,7 @@ final class DecisionEngineTests: XCTestCase {
 
   func testPIDFiltersLimitRulesToResolvedPIDs() {
     let engine = DecisionEngine()
-    let config = Config(
-      pollIntervalSeconds: 5,
-      onlyTreeRoots: false,
-      notifyOnKill: true,
-      warningThreshold: 0,
-      rules: [
-        Rule(
-          process: "node",
-          pidFileGlob: nil,
-          metric: .memoryMB,
-          threshold: 100,
-          forSeconds: nil,
-          action: .notify,
-          signal: nil,
-          cooldownSeconds: nil
-        )
-      ]
-    )
+    let config = singleRuleConfig(process: "node", metric: .memoryMB, threshold: 100, action: .notify)
 
     let ignored = process(pid: 98, ppid: 1, name: "node", rssKB: 200 * 1024)
     let matched = process(pid: 99, ppid: 1, name: "node", rssKB: 250 * 1024)
@@ -221,24 +142,7 @@ final class DecisionEngineTests: XCTestCase {
 
   func testReusedPIDMustExceedCPUThresholdForItsOwnFullDuration() {
     let engine = DecisionEngine()
-    let config = Config(
-      pollIntervalSeconds: 5,
-      onlyTreeRoots: false,
-      notifyOnKill: true,
-      warningThreshold: 0,
-      rules: [
-        Rule(
-          process: "node",
-          pidFileGlob: nil,
-          metric: .cpuPercent,
-          threshold: 90,
-          forSeconds: 5,
-          action: .kill,
-          signal: .term,
-          cooldownSeconds: nil
-        )
-      ]
-    )
+    let config = singleRuleConfig(process: "node", metric: .cpuPercent, threshold: 90, forSeconds: 5, action: .kill)
     let first = ProcessStartTime(seconds: 100, microseconds: 1)
     let replacement = ProcessStartTime(seconds: 100, microseconds: 2)
 
@@ -258,24 +162,7 @@ final class DecisionEngineTests: XCTestCase {
 
   func testKillEffectsCarryStableProcessIdentityForRevalidation() {
     let engine = DecisionEngine()
-    let config = Config(
-      pollIntervalSeconds: 5,
-      onlyTreeRoots: false,
-      notifyOnKill: true,
-      warningThreshold: 0,
-      rules: [
-        Rule(
-          process: "NODE",
-          pidFileGlob: nil,
-          metric: .memoryMB,
-          threshold: 100,
-          forSeconds: nil,
-          action: .kill,
-          signal: .term,
-          cooldownSeconds: nil
-        )
-      ]
-    )
+    let config = singleRuleConfig(process: "NODE", metric: .memoryMB, threshold: 100, action: .kill)
 
     let startTime = ProcessStartTime(seconds: 300, microseconds: 12)
     let output = engine.evaluate(
@@ -311,24 +198,7 @@ final class DecisionEngineTests: XCTestCase {
 
   func testProcessRuleDoesNotMatchPathSubstringWhenBinaryNameDiffers() {
     let engine = DecisionEngine()
-    let config = Config(
-      pollIntervalSeconds: 5,
-      onlyTreeRoots: false,
-      notifyOnKill: true,
-      warningThreshold: 0,
-      rules: [
-        Rule(
-          process: "opencode",
-          pidFileGlob: nil,
-          metric: .memoryMB,
-          threshold: 100,
-          forSeconds: nil,
-          action: .notify,
-          signal: nil,
-          cooldownSeconds: nil
-        )
-      ]
-    )
+    let config = singleRuleConfig(process: "opencode", metric: .memoryMB, threshold: 100, action: .notify)
 
     let output = engine.evaluate(
       config: config,
@@ -346,24 +216,7 @@ final class DecisionEngineTests: XCTestCase {
 
   func testProcessRuleRequiresExactExecutableBinaryNameByDefault() {
     let engine = DecisionEngine()
-    let config = Config(
-      pollIntervalSeconds: 5,
-      onlyTreeRoots: false,
-      notifyOnKill: true,
-      warningThreshold: 0,
-      rules: [
-        Rule(
-          process: "openc",
-          pidFileGlob: nil,
-          metric: .memoryMB,
-          threshold: 100,
-          forSeconds: nil,
-          action: .notify,
-          signal: nil,
-          cooldownSeconds: nil
-        )
-      ]
-    )
+    let config = singleRuleConfig(process: "openc", metric: .memoryMB, threshold: 100, action: .notify)
 
     let output = engine.evaluate(
       config: config,
@@ -387,24 +240,7 @@ final class DecisionEngineTests: XCTestCase {
 
   func testProcessRuleCanMatchFallbackNameWhenExecutablePathIsUnavailable() {
     let engine = DecisionEngine()
-    let config = Config(
-      pollIntervalSeconds: 5,
-      onlyTreeRoots: false,
-      notifyOnKill: true,
-      warningThreshold: 0,
-      rules: [
-        Rule(
-          process: "node",
-          pidFileGlob: nil,
-          metric: .memoryMB,
-          threshold: 100,
-          forSeconds: nil,
-          action: .notify,
-          signal: nil,
-          cooldownSeconds: nil
-        )
-      ]
-    )
+    let config = singleRuleConfig(process: "node", metric: .memoryMB, threshold: 100, action: .notify)
 
     let output = engine.evaluate(
       config: config,
@@ -433,23 +269,8 @@ final class DecisionEngineTests: XCTestCase {
 
   func testPIDFileOnlyKillRuleDoesNotEmitKillWithoutExecutableIdentity() {
     let engine = DecisionEngine()
-    let config = Config(
-      pollIntervalSeconds: 5,
-      onlyTreeRoots: false,
-      notifyOnKill: true,
-      warningThreshold: 0,
-      rules: [
-        Rule(
-          process: nil,
-          pidFileGlob: "/tmp/*.pid",
-          metric: .memoryMB,
-          threshold: 100,
-          forSeconds: nil,
-          action: .kill,
-          signal: .term,
-          cooldownSeconds: nil
-        )
-      ]
+    let config = singleRuleConfig(
+      process: nil, pidFileGlob: "/tmp/*.pid", metric: .memoryMB, threshold: 100, action: .kill
     )
 
     let startTime = ProcessStartTime(seconds: 200, microseconds: 0)
@@ -476,23 +297,8 @@ final class DecisionEngineTests: XCTestCase {
 
   func testPIDFilterRejectsPIDFileOlderThanProcessStartTime() {
     let engine = DecisionEngine()
-    let config = Config(
-      pollIntervalSeconds: 5,
-      onlyTreeRoots: false,
-      notifyOnKill: true,
-      warningThreshold: 0,
-      rules: [
-        Rule(
-          process: nil,
-          pidFileGlob: "/tmp/*.pid",
-          metric: .memoryMB,
-          threshold: 100,
-          forSeconds: nil,
-          action: .notify,
-          signal: nil,
-          cooldownSeconds: nil
-        )
-      ]
+    let config = singleRuleConfig(
+      process: nil, pidFileGlob: "/tmp/*.pid", metric: .memoryMB, threshold: 100, action: .notify
     )
 
     let processStartTime = ProcessStartTime(seconds: 200, microseconds: 0)

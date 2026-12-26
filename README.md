@@ -37,6 +37,12 @@ Install to a custom path:
 curl -fsSL https://raw.githubusercontent.com/m7b-io/overseer/main/install | OVERSEER_INSTALL_DIR="$HOME/.local/bin" bash
 ```
 
+The installer always checks the download's SHA-256 checksum. When it finds [cosign](https://github.com/sigstore/cosign), it also verifies that this repository's release workflow signed the checksums, and installs nothing if that fails. Otherwise it warns that it skipped the signature check.
+
+The installer looks for cosign on `PATH`, then in mise's default install directory, and trusts the copy it finds. `overseer update` runs the same installer, but its `PATH` contains only the system directories, `/opt/homebrew/bin` and `/usr/local/bin`. When it runs as root, the installer ignores the mise directory.
+
+The signature check needs cosign 2.4.2 or later and access to `tuf-repo-cdn.sigstore.dev`.
+
 ## Config
 
 Default config path:
