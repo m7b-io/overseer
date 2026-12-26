@@ -93,12 +93,14 @@ final class InstallScriptTests: XCTestCase {
 
   private func installMiseCosign(exitCode: Int) throws {
     let cosign = try makeMiseCosignDirectory().appendingPathComponent("cosign")
-    let identity = "https://github.com/m7b-io/overseer/.github/workflows/release.yml@refs/tags/v9.9.9"
-    try """
+    try #"""
     #!/bin/bash
-    [ "$1" = verify-blob ] && [[ "$*" == *" --certificate-identity \(identity) "* ]] || exit 2
-    exit \(exitCode)
-    """.write(to: cosign, atomically: true, encoding: .utf8)
+    issuer="https://token.actions.githubusercontent.com"
+    identity="https://github.com/m7b-io/overseer/.github/workflows/release.yml@refs/tags/v9.9.9"
+    [[ "$*" == "verify-blob --bundle "*"/checksums.txt.sigstore.json --certificate-oidc-issuer $issuer"\
+    " --certificate-identity $identity "*"/checksums.txt" ]] || exit 2
+    exit \#(exitCode)
+    """#.write(to: cosign, atomically: true, encoding: .utf8)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cosign.path)
   }
 

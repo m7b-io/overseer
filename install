@@ -74,7 +74,7 @@ find_cosign() {
   command -v cosign && return
 
   local candidate="${HOME:-}/.local/share/mise/installs/cosign/latest/cosign"
-  if [ "$EUID" -ne 0 ] && [ -f "$candidate" ] && [ -x "$candidate" ] && [ -O "$candidate" ]; then
+  if [ "$(id -u)" -ne 0 ] && [ -f "$candidate" ] && [ -x "$candidate" ] && [ -O "$candidate" ]; then
     printf "%s\n" "$candidate"
   fi
 }
