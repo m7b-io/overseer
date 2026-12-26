@@ -76,6 +76,13 @@ final class InstallScriptTests: XCTestCase {
     try assertInstallsWithoutSignatureCheck()
   }
 
+  func testMiseCosignIsNotRunAsRoot() throws {
+    try installMiseCosign(exitCode: 0)
+    try writeExecutable("#!/bin/bash\necho 0\n", to: root.appendingPathComponent("bin/id"))
+
+    try assertInstallsWithoutSignatureCheck()
+  }
+
   private func assertInstallsWithoutSignatureCheck(line: UInt = #line) throws {
     let output = try runInstaller()
 
@@ -92,16 +99,20 @@ final class InstallScriptTests: XCTestCase {
   }
 
   private func installMiseCosign(exitCode: Int) throws {
-    let cosign = try makeMiseCosignDirectory().appendingPathComponent("cosign")
-    try #"""
-    #!/bin/bash
-    issuer="https://token.actions.githubusercontent.com"
-    identity="https://github.com/m7b-io/overseer/.github/workflows/release.yml@refs/tags/v9.9.9"
-    [[ "$*" == "verify-blob --bundle "*"/checksums.txt.sigstore.json --certificate-oidc-issuer $issuer"\
-    " --certificate-identity $identity "*"/checksums.txt" ]] || exit 2
-    exit \#(exitCode)
-    """#.write(to: cosign, atomically: true, encoding: .utf8)
-    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cosign.path)
+    let script = #"""
+      #!/bin/bash
+      issuer="https://token.actions.githubusercontent.com"
+      identity="https://github.com/m7b-io/overseer/.github/workflows/release.yml@refs/tags/v9.9.9"
+      [[ "$*" == "verify-blob --bundle "*"/checksums.txt.sigstore.json --certificate-oidc-issuer $issuer"\
+      " --certificate-identity $identity "*"/checksums.txt" ]] || exit 2
+      exit \#(exitCode)
+      """#
+    try writeExecutable(script, to: makeMiseCosignDirectory().appendingPathComponent("cosign"))
+  }
+
+  private func writeExecutable(_ script: String, to url: URL) throws {
+    try script.write(to: url, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
   }
 
   private func installedBinary() throws -> String {

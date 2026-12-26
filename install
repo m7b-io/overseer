@@ -185,7 +185,10 @@ if download_optional "${BASE_URL}/checksums.txt.sigstore.json" "$checksum_bundle
       --bundle "$checksum_bundle_path" \
       --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
       --certificate-identity "https://github.com/${REPO}/.github/workflows/release.yml@refs/tags/${TAG}" \
-      "$checksum_path" >/dev/null || abort "checksums signature verification failed; nothing was installed"
+      "$checksum_path" >/dev/null || {
+      printf "the signature check needs cosign 2.4.2 or later and access to tuf-repo-cdn.sigstore.dev\n" >&2
+      abort "checksums signature verification failed; nothing was installed"
+    }
     printf "checksums signature verified\n"
   elif [ "$REQUIRE_SIGNATURE" = "1" ]; then
     abort "cosign is required for signature verification (install cosign or set OVERSEER_REQUIRE_SIGNATURE=0)"
